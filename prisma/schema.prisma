@@ -1,0 +1,230 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum Role {
+  CLIENT
+  PROFESSIONAL
+  ADMIN
+}
+
+enum QuoteStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  PAID
+  COMPLETED
+  CANCELLED
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+// ─── Auth (NextAuth) ──────────────────────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Core User ────────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  password      String?
+  image         String?
+  phone         String?
+  role          Role      @default(CLIENT)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts            Account[]
+  sessions            Session[]
+  professionalProfile ProfessionalProfile?
+  sentQuotes          Quote[]              @relation("ClientQuotes")
+  receivedQuotes      Quote[]              @relation("ProfessionalQuotes")
+  writtenReviews      Review[]             @relation("ClientReviews")
+  receivedReviews     Review[]             @relation("ProfessionalReviews")
+  sentMessages        Message[]            @relation("SentMessages")
+  receivedMessages    Message[]            @relation("ReceivedMessages")
+  notifications       Notification[]
+}
+
+// ─── Professional Profile ─────────────────────────────────────────────────────
+
+model ProfessionalProfile {
+  id                 String             @id @default(cuid())
+  userId             String             @unique
+  bio                String?            @db.Text
+  city               String?
+  state              String?
+  country            String             @default("CL")
+  hourlyRate         Decimal?           @db.Decimal(10, 2)
+  currency           String             @default("CLP")
+  experienceYears    Int                @default(0)
+  resumeUrl          String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  isAvailable        Boolean            @default(true)
+  ratingAvg          Float              @default(0)
+  reviewCount        Int                @default(0)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  user       User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categories ProfessionalCategory[]
+  workPhotos WorkPhoto[]
+}
+
+// ─── Categories ───────────────────────────────────────────────────────────────
+
+model Category {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  slug        String  @unique
+  description String?
+  icon        String?
+  groupName   String
+  groupSlug   String
+  order       Int     @default(0)
+
+  professionals ProfessionalCategory[]
+}
+
+model ProfessionalCategory {
+  professionalId String
+  categoryId     String
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  category     Category            @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([professionalId, categoryId])
+}
+
+// ─── Work Portfolio ───────────────────────────────────────────────────────────
+
+model WorkPhoto {
+  id             String   @id @default(cuid())
+  professionalId String
+  url            String
+  publicId       String
+  caption        String?
+  createdAt      DateTime @default(now())
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+}
+
+// ─── Reviews ──────────────────────────────────────────────────────────────────
+
+model Review {
+  id             String   @id @default(cuid())
+  clientId       String
+  professionalId String
+  quoteId        String?  @unique
+  rating         Int
+  comment        String?  @db.Text
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  client       User   @relation("ClientReviews", fields: [clientId], references: [id], onDelete: Cascade)
+  professional User   @relation("ProfessionalReviews", fields: [professionalId], references: [id], onDelete: Cascade)
+  quote        Quote? @relation(fields: [quoteId], references: [id])
+}
+
+// ─── Quotes (Service Requests) ────────────────────────────────────────────────
+
+model Quote {
+  id                  String      @id @default(cuid())
+  clientId            String
+  professionalId      String
+  categoryId          String?
+  description         String      @db.Text
+  address             String?
+  proposedAmount      Decimal?    @db.Decimal(10, 2)
+  finalAmount         Decimal?    @db.Decimal(10, 2)
+  currency            String      @default("CLP")
+  status              QuoteStatus @default(PENDING)
+  stripePaymentIntent String?
+  stripeSessionId     String?
+  scheduledAt         DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  client       User      @relation("ClientQuotes", fields: [clientId], references: [id])
+  professional User      @relation("ProfessionalQuotes", fields: [professionalId], references: [id])
+  review       Review?
+  messages     Message[]
+}
+
+// ─── Messaging ────────────────────────────────────────────────────────────────
+
+model Message {
+  id         String   @id @default(cuid())
+  senderId   String
+  receiverId String
+  quoteId    String?
+  content    String   @db.Text
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  sender   User   @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User   @relation("ReceivedMessages", fields: [receiverId], references: [id], onDelete: Cascade)
+  quote    Quote? @relation(fields: [quoteId], references: [id])
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
